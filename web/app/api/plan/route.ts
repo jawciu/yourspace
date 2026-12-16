@@ -1,3 +1,5 @@
+import { boundedBody } from "@/lib/request-body";
+import { canUsePaidFeatures } from "@/lib/demo-access";
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { NextResponse } from 'next/server';
@@ -13,7 +15,9 @@ export const maxDuration = 60;
 interface Body { personaId: string; message: string; history: Turn[]; pinned: string[]; dismissed: string[]; prevFixture?: string | null; memory?: { label: string; value: string }[]; uploads?: Upload[] }
 
 export async function POST(req: Request) {
-  const body = (await req.json()) as Body;
+  const input = await boundedBody(req, 4 * 1024 * 1024);
+  if (!input) return Response.json({ error: "Request too large" }, { status: 413 });
+  const body = (await input.json()) as Body;
   const persona = personaById(body.personaId);
   const prev = body.history.length ? body.history[body.history.length - 1].plan ?? null : null;
   const attempts: { plan: unknown; verdict: ReturnType<typeof validate> }[] = [];
@@ -27,6 +31,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ plan, verdict, source: 'fixture', fixtureKey: key, reason, attempts });
   };
 
+  if (!canUsePaidFeatures(req)) return fallback('Live plans require an invitation at /access');
   if (!process.env.ANTHROPIC_API_KEY) return fallback('ANTHROPIC_API_KEY not set');
 
   const client = new Anthropic();
