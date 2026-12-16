@@ -1,3 +1,6 @@
+import { boundedBody } from "@/lib/request-body";
+import { cacheImage } from "@/lib/image-cache";
+import { canUsePaidFeatures, invitationRequired } from "@/lib/demo-access";
 // Live render: edit a "before" photo (listing scene or an upload) with the model's brief.
 import { NextResponse } from 'next/server';
 import { readFile } from 'node:fs/promises';
@@ -32,16 +35,21 @@ async function callWithRetry(form: FormData, key: string, attempts = 3): Promise
 }
 
 export async function POST(req: Request) {
-  const { scene, brief, image, references } = (await req.json()) as { scene: string; brief: string; image?: string; references?: string[] };
+  if (!canUsePaidFeatures(req)) return invitationRequired();
+  const input = await boundedBody(req, 32 * 1024 * 1024);
+  if (!input) return Response.json({ error: "Request too large" }, { status: 413 });
+  const { scene, brief, image, references } = (await input.json()) as { scene: string; brief: string; image?: string; references?: string[] };
   const refs = (Array.isArray(references) ? references : []).filter(r => typeof r === 'string' && r.startsWith('data:')).slice(0, 4);
   let file: Buffer; let mime = 'image/jpeg';
   if (image?.startsWith('data:')) { const [head, b64] = image.split(','); mime = head.slice(5, head.indexOf(';')) || 'image/jpeg'; file = Buffer.from(b64, 'base64'); }
-  else if (RENDERS[scene]) file = await readFile(path.join(process.cwd(), 'public', RENDERS[scene].before));
+  else if (typeof scene === 'string' && Object.hasOwn(RENDERS, scene)) file = await readFile(path.join(process.cwd(), 'public', RENDERS[scene].before));
   else if (uploads.has(scene)) { const u = uploads.get(scene)!; file = u.data; mime = u.mime; }
   else return NextResponse.json({ error: `no photo for ${scene}` }, { status: 400 });
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: 'OPENAI_API_KEY not set' }, { status: 503 });
-  const key = `${scene}|${brief}|${image ? image.length : 0}|refs${refs.length}:${refs.reduce((a, r) => a + r.length, 0)}`;
-  if (cache.has(key)) return NextResponse.json({ image: cache.get(key), cached: true });
+  // Private uploads and reference photos are never placed in the shared cache.
+  const publicScene = !image && !refs.length && Object.hasOwn(RENDERS, scene);
+  const key = JSON.stringify([scene, brief]);
+  if (publicScene && cache.has(key)) return NextResponse.json({ image: cache.get(key), cached: true });
   try {
     const form = new FormData();
     form.append('model', 'gpt-image-2');
@@ -59,7 +67,7 @@ export async function POST(req: Request) {
     const d = res.data as { data?: { b64_json?: string }[]; error?: { message?: string } };
     if (!res.ok || !d?.data?.[0]?.b64_json) return NextResponse.json({ error: d?.error?.message ?? 'no image' }, { status: res.status === 429 ? 429 : 502 });
     const image = `data:image/png;base64,${d.data[0].b64_json}`;
-    cache.set(key, image);
+    if (publicScene) cacheImage(cache, key, image);
     return NextResponse.json({ image });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });

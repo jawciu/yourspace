@@ -1,3 +1,6 @@
+import { boundedBody } from "@/lib/request-body";
+import { cacheImage } from "@/lib/image-cache";
+import { canUsePaidFeatures, invitationRequired } from "@/lib/demo-access";
 // AI-generated product / service image for a products.list card. gpt-image-2, low quality, square.
 import { NextResponse } from 'next/server';
 
@@ -7,7 +10,10 @@ const g = globalThis as unknown as { __productImageCache?: Map<string, string> }
 const cache = g.__productImageCache ?? (g.__productImageCache = new Map<string, string>());
 
 export async function POST(req: Request) {
-  const { brief, kind } = (await req.json()) as { brief?: string; kind?: string };
+  if (!canUsePaidFeatures(req)) return invitationRequired();
+  const input = await boundedBody(req, 32 * 1024);
+  if (!input) return Response.json({ error: "Request too large" }, { status: 413 });
+  const { brief, kind } = (await input.json()) as { brief?: string; kind?: string };
   if (!brief || typeof brief !== 'string') return NextResponse.json({ error: 'no brief' }, { status: 400 });
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: 'OPENAI_API_KEY not set' }, { status: 503 });
   const prompt = kind === 'service'
@@ -23,7 +29,7 @@ export async function POST(req: Request) {
     const d = await r.json();
     if (!r.ok || !d.data?.[0]?.b64_json) return NextResponse.json({ error: d.error?.message ?? 'no image' }, { status: 502 });
     const image = `data:image/png;base64,${d.data[0].b64_json}`;
-    cache.set(prompt, image);
+    cacheImage(cache, prompt, image);
     return NextResponse.json({ image });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });

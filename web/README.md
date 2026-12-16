@@ -27,3 +27,7 @@ npm run dev
 - `components/blocks/index.tsx` the components, one per vocabulary entry.
 - `app/globals.css` and the other css files: tokens and every block style. The only place appearance lives.
 - `data/` is the real data folder; `../data` at the repo root is a symlink to it.
+
+## Live demo invitations
+
+Set `YOURSPACE_DEMO_INVITE` to a private random code of at least 32 characters in the hosting environment. Invitees enter the code at `/access`. Access expires after eight hours. Changing the code expires existing invitations. Hosted paid features require a valid invitation. Local development on the loopback interface works without a code.
